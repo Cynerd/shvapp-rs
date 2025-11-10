@@ -3,59 +3,48 @@
 
   outputs = {
     self,
-    flake-utils,
+    systems,
     nixpkgs,
-  }:
-    with builtins;
-    with flake-utils.lib;
-    with nixpkgs.lib; let
-      packages = {
-        system,
-        pkgs ? nixpkgs.legacyPackages.${system},
-      }:
-        with pkgs; rec {
-          shvapp-rs = rustPlatform.buildRustPackage {
-            pname = "shvapp-rs";
-            version = head (
-              match ".*\nversion[ ]*=[ ]*\"([^\"]+)\"\n.*" (readFile ./Cargo.toml)
-            );
+  }: let
+    inherit (builtins) head match readFile;
+    inherit (nixpkgs.lib) genAttrs;
+    forSystems = genAttrs (import systems);
+    withPkgs = func: forSystems (system: func self.legacyPackages.${system});
 
-            src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              outputHashes = {
-                "chainpack-0.1.0" = "sha256-hR0JD/oyk2Y8zS0rUcnKebsuHGJyvB6gfU6TmejAYBw=";
-                "shvlog-0.1.0" = "sha256-Trk8bAMhn2r75HDyrV2c/o8dLzzAJ/i2hsnSejewnjQ=";
-              };
-            };
-            doCheck = true;
+    package = {rustPlatform}:
+      rustPlatform.buildRustPackage {
+        pname = "shvapp-rs";
+        version = head (
+          match ".*\nversion[ ]*=[ ]*\"([^\"]+)\"\n.*" (readFile ./Cargo.toml)
+        );
 
-            meta = with lib; {
-              description = "Rust implementation of headless Silicon Heaven applications";
-              homepage = "https://github.com/silicon-heaven/shvapp-rs";
-              license = licenses.mit;
-            };
+        src = ./.;
+        cargoLock = {
+          lockFile = ./Cargo.lock;
+          outputHashes = {
+            "chainpack-0.1.0" = "sha256-Kda1cVZ7xMySKVN038VVMTkQZBhqW5YjTrRuQK9VUxk=";
+            "shvlog-0.1.0" = "sha256-kds55o+H9ImPujPe0SdlMXLx6e/APDImuJM/pptdOUs=";
           };
-          default = shvapp-rs;
         };
-    in
-      {
-        overlays.default = final: prev:
-          packages {
-            system = prev.system;
-            pkgs = prev;
-          };
-      }
-      // eachDefaultSystem (system: {
-        packages = packages {inherit system;};
+        doCheck = true;
 
-        legacyPackages = import nixpkgs {
-          # The legacyPackages imported as overlay allows us to use pkgsCross
-          inherit system;
-          overlays = [self.overlays.default];
-          crossOverlays = [self.overlays.default];
+        meta = with nixpkgs.lib; {
+          description = "Rust implementation of headless Silicon Heaven applications";
+          homepage = "https://github.com/silicon-heaven/shvapp-rs";
+          license = licenses.mit;
         };
+      };
+  in {
+    overlays.default = final: prev: {
+      shvapp-rs = final.callPackage package {};
+    };
 
-        formatter = nixpkgs.legacyPackages.${system}.alejandra;
-      });
+    packages = withPkgs (pkgs: {default = pkgs.shvapp-rs;});
+
+    legacyPackages =
+      forSystems (system:
+        nixpkgs.legacyPackages.${system}.extend self.overlays.default);
+
+    formatter = withPkgs (pkgs: pkgs.alejandra);
+  };
 }
